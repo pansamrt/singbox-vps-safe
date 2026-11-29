@@ -162,12 +162,13 @@ fi
 # ---------------------------------------------------------------- 磁盘
 section "磁盘"
 check_fs() {
-  local mnt="$1" line pct avail
+  local mnt="$1" line pct avail avail_h
   line="$(df -P "$mnt" 2>/dev/null | awk 'NR==2{print}')"
   [ -n "$line" ] || return 0
   pct="$(printf '%s\n' "$line" | awk '{print $5}' | tr -d '%')"
   avail="$(printf '%s\n' "$line" | awk '{print $4}')"
-  inf "$mnt 可用 ${avail}，已用 ${pct}%"
+  avail_h="$(df -h "$mnt" 2>/dev/null | awk 'NR==2{print $4}')"
+  inf "$mnt 可用 ${avail_h:-${avail}}，已用 ${pct}%"
   if [ "$pct" -ge 95 ]; then
     crit "$mnt 空间告急（${pct}%）"
   elif [ "$pct" -ge 85 ]; then
