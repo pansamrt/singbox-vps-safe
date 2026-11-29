@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vps-check.sh —— Debian / Ubuntu VPS 一键巡检（只读）
+# vps-check.sh —— Debian / Ubuntu VPS 一键巡检（只读）  v1.1
 #
 # 用法:
 #   bash vps-check.sh              # 彩色输出
@@ -12,8 +12,12 @@
 #
 # 本脚本不修改任何系统状态，所有检查都是读取式。
 #
-# 远程执行（不落地）:
-#   ssh root@host 'bash -s' < scripts/vps-check.sh
+# v1.1 修正:
+#   - 磁盘可用空间改为人类可读（原为 KB 整数）
+#   - 服务检查降噪：inactive+disabled 只做提示，仅 enabled 却未运行才告警
+#   - 去掉 sshd 重复项（Debian 上 sshd.service 是 ssh.service 的别名）
+#   - journal 占用只显示大小，不再打印整句
+#   - 启动耗时去掉 "Startup finished in" 前缀
 
 set -uo pipefail
 
@@ -43,7 +47,8 @@ if [ -r /etc/os-release ]; then
   inf "发行版  : ${PRETTY_NAME:-unknown}"
 fi
 inf "运行时长: $(uptime -p 2>/dev/null | sed 's/^up //' || echo unknown)"
-of="$(systemd-analyze 2>/dev/null | head -n1)" && [ -n "$of" ] && inf "启动耗时: $of"
+of="$(systemd-analyze 2>/dev/null | head -n1 | sed 's/^Startup finished in //')" \
+  && [ -n "$of" ] && inf "启动耗时: $of"
 inf "执行用户: $(id -un 2>/dev/null) (uid=$(id -u 2>/dev/null))"
 if [ "$(id -u)" -ne 0 ]; then
   warn "非 root 运行：needrestart / journal 等检查可能不完整"
@@ -168,7 +173,7 @@ check_fs() {
   pct="$(printf '%s\n' "$line" | awk '{print $5}' | tr -d '%')"
   avail="$(printf '%s\n' "$line" | awk '{print $4}')"
   avail_h="$(df -h "$mnt" 2>/dev/null | awk 'NR==2{print $4}')"
-  inf "$mnt 可用 ${avail_h:-${avail}}，已用 ${pct}%"
+  inf "$mnt 可用 ${avail_h:-$avail}，已用 ${pct}%"
   if [ "$pct" -ge 95 ]; then
     crit "$mnt 空间告急（${pct}%）"
   elif [ "$pct" -ge 85 ]; then
@@ -191,8 +196,9 @@ fi
 # ---------------------------------------------------------------- 日志
 section "日志"
 if command -v journalctl >/dev/null 2>&1; then
-  JU="$(journalctl --disk-usage 2>/dev/null | tr -d '\n' | sed 's/  */ /g')"
-  inf "journal 占用：${JU:-未知}"
+  JU_RAW="$(journalctl --disk-usage 2>/dev/null | tr -d '\n')"
+  JU="$(printf '%s' "$JU_RAW" | sed -n 's/.*take up \([0-9.]*[KMG]\).*/\1/p')"
+  inf "journal 占用：${JU:-${JU_RAW:-未知}}"
   MAXU="$(grep -hE '^[[:space:]]*SystemMaxUse=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf 2>/dev/null | head -n1 | cut -d= -f2 | tr -d ' ')"
   if [ -n "$MAXU" ]; then
     ok "已设上限：SystemMaxUse=$MAXU"
@@ -239,17 +245,17 @@ fi
 # ---------------------------------------------------------------- 服务
 section "关键服务"
 FOUND=0
-for s in sing-box xray v2ray hysteria-server tuic-server nftables fail2ban ssh sshd; do
+for s in sing-box xray v2ray hysteria-server tuic-server nftables fail2ban ssh; do
   if [ -f "/lib/systemd/system/$s.service" ] || [ -f "/etc/systemd/system/$s.service" ] \
      || [ -f "/usr/lib/systemd/system/$s.service" ]; then
     FOUND=1
     st="$(systemctl is-active "$s.service" 2>/dev/null || true)"
     en="$(systemctl is-enabled "$s.service" 2>/dev/null || true)"
-    if [ "$st" = "active" ]; then
-      ok "$s: $st（$en）"
-    else
-      warn "$s: ${st:-unknown}（$en）"
-    fi
+    case "$st:$en" in
+      active:*)  ok   "$s: active（$en）" ;;
+      *:enabled) warn "$s: ${st:-unknown}（$en）" ;;
+      *)         inf  "$s: ${st:-unknown}（$en）" ;;
+    esac
   fi
 done
 [ "$FOUND" -eq 0 ] && inf "未发现常见代理/防火墙服务单元"
