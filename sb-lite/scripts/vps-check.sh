@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# vps-check.sh —— Debian / Ubuntu VPS 一键巡检（只读）  v1.1
+# vps-check.sh —— Debian / Ubuntu VPS 一键巡检（只读）  v1.2
 #
 # 用法:
 #   bash vps-check.sh              # 彩色输出
 #   bash vps-check.sh --no-color   # 纯文本（贴日志 / 截图用）
+#   bash vps-check.sh --version    # 只打印版本号
 #
 # 退出码:
 #   0 = 全部正常
@@ -12,17 +13,23 @@
 #
 # 本脚本不修改任何系统状态，所有检查都是读取式。
 #
-# v1.1 修正:
-#   - 磁盘可用空间改为人类可读（原为 KB 整数）
-#   - 服务检查降噪：inactive+disabled 只做提示，仅 enabled 却未运行才告警
-#   - 去掉 sshd 重复项（Debian 上 sshd.service 是 ssh.service 的别名）
-#   - journal 占用只显示大小，不再打印整句
-#   - 启动耗时去掉 "Startup finished in" 前缀
+# 变更记录:
+#   v1.1  磁盘可用空间人类可读；服务告警降噪；去掉 sshd 重复项；
+#         journal 只显示大小；启动耗时去掉前缀
+#   v1.2  增加版本常量与启动横幅；结论行附带版本号；支持 --version
 
 set -uo pipefail
 
+VERSION="1.2"
+
 NOCOLOR=0
-[ "${1:-}" = "--no-color" ] && NOCOLOR=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-color) NOCOLOR=1 ;;
+    --version|-V) printf 'vps-check v%s\n' "$VERSION"; exit 0 ;;
+  esac
+done
+
 if [ "$NOCOLOR" -eq 0 ] && [ -t 1 ]; then
   R=$'\033[31m'; G=$'\033[32m'; Y=$'\033[33m'; B=$'\033[1m'; D=$'\033[2m'; N=$'\033[0m'
 else
@@ -37,6 +44,9 @@ ok()   { printf '  %sOK%s   %s\n' "$G" "$N" "$*"; }
 warn() { printf '  %sWARN%s %s\n' "$Y" "$N" "$*"; WARNINGS=$((WARNINGS + 1)); }
 crit() { printf '  %sFAIL%s %s\n' "$R" "$N" "$*"; CRITICALS=$((CRITICALS + 1)); }
 inf()  { printf '  %s-    %s%s\n' "$D" "$*" "$N"; }
+
+printf '%s== vps-check v%s · %s · %s ==%s\n' \
+  "$B" "$VERSION" "$(hostname 2>/dev/null || echo unknown)" "$(date '+%F %T')" "$N"
 
 # ---------------------------------------------------------------- 系统
 section "系统"
@@ -263,12 +273,14 @@ done
 # ---------------------------------------------------------------- 结论
 printf '\n%s== 结论 ==%s\n' "$B" "$N"
 if [ "$CRITICALS" -gt 0 ]; then
-  printf '  %s严重 %d 项，警告 %d 项 —— 需要处理%s\n' "$R" "$CRITICALS" "$WARNINGS" "$N"
+  printf '  %s严重 %d 项，警告 %d 项 —— 需要处理   [v%s]%s\n' \
+    "$R" "$CRITICALS" "$WARNINGS" "$VERSION" "$N"
   exit 2
 elif [ "$WARNINGS" -gt 0 ]; then
-  printf '  %s警告 %d 项 —— 可继续运行，建议排期处理%s\n' "$Y" "$WARNINGS" "$N"
+  printf '  %s警告 %d 项 —— 可继续运行，建议排期处理   [v%s]%s\n' \
+    "$Y" "$WARNINGS" "$VERSION" "$N"
   exit 1
 else
-  printf '  %s全部正常%s\n' "$G" "$N"
+  printf '  %s全部正常   [v%s]%s\n' "$G" "$VERSION" "$N"
   exit 0
 fi
