@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vps-check.sh —— Debian / Ubuntu VPS 一键巡检（只读）  v1.2
+# vps-check.sh —— Debian / Ubuntu VPS 一键巡检（只读）  v1.3
 #
 # 用法:
 #   bash vps-check.sh              # 彩色输出
@@ -17,16 +17,18 @@
 #   v1.1  磁盘可用空间人类可读；服务告警降噪；去掉 sshd 重复项；
 #         journal 只显示大小；启动耗时去掉前缀
 #   v1.2  增加版本常量与启动横幅；结论行附带版本号；支持 --version
+#   v1.3  修复版本号被 /etc/os-release 的 VERSION 覆盖（改用 VC_VER + 子 shell 读取）；
+#         启动耗时超过 1 分钟时给出告警
 
 set -uo pipefail
 
-VERSION="1.2"
+VC_VER="1.3"
 
 NOCOLOR=0
 for arg in "$@"; do
   case "$arg" in
     --no-color) NOCOLOR=1 ;;
-    --version|-V) printf 'vps-check v%s\n' "$VERSION"; exit 0 ;;
+    --version|-V) printf 'vps-check v%s\n' "$VC_VER"; exit 0 ;;
   esac
 done
 
@@ -46,19 +48,28 @@ crit() { printf '  %sFAIL%s %s\n' "$R" "$N" "$*"; CRITICALS=$((CRITICALS + 1)); 
 inf()  { printf '  %s-    %s%s\n' "$D" "$*" "$N"; }
 
 printf '%s== vps-check v%s · %s · %s ==%s\n' \
-  "$B" "$VERSION" "$(hostname 2>/dev/null || echo unknown)" "$(date '+%F %T')" "$N"
+  "$B" "$VC_VER" "$(hostname 2>/dev/null || echo unknown)" "$(date '+%F %T')" "$N"
 
 # ---------------------------------------------------------------- 系统
 section "系统"
 inf "主机名  : $(hostname 2>/dev/null || echo unknown)"
 if [ -r /etc/os-release ]; then
-  # shellcheck disable=SC1091
-  . /etc/os-release
-  inf "发行版  : ${PRETTY_NAME:-unknown}"
+  # 在子 shell 里读取，避免 os-release 的 VERSION/NAME 等变量污染本脚本
+  OS_PRETTY="$(
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    printf '%s' "${PRETTY_NAME:-unknown}"
+  )"
+  inf "发行版  : ${OS_PRETTY:-unknown}"
 fi
 inf "运行时长: $(uptime -p 2>/dev/null | sed 's/^up //' || echo unknown)"
-of="$(systemd-analyze 2>/dev/null | head -n1 | sed 's/^Startup finished in //')" \
-  && [ -n "$of" ] && inf "启动耗时: $of"
+of="$(systemd-analyze 2>/dev/null | head -n1 | sed 's/^Startup finished in //')"
+if [ -n "$of" ]; then
+  inf "启动耗时: $of"
+  case "$of" in
+    *min*) warn "启动耗时偏长（$of）—— 用 systemd-analyze blame 定位" ;;
+  esac
+fi
 inf "执行用户: $(id -un 2>/dev/null) (uid=$(id -u 2>/dev/null))"
 if [ "$(id -u)" -ne 0 ]; then
   warn "非 root 运行：needrestart / journal 等检查可能不完整"
@@ -274,13 +285,13 @@ done
 printf '\n%s== 结论 ==%s\n' "$B" "$N"
 if [ "$CRITICALS" -gt 0 ]; then
   printf '  %s严重 %d 项，警告 %d 项 —— 需要处理   [v%s]%s\n' \
-    "$R" "$CRITICALS" "$WARNINGS" "$VERSION" "$N"
+    "$R" "$CRITICALS" "$WARNINGS" "$VC_VER" "$N"
   exit 2
 elif [ "$WARNINGS" -gt 0 ]; then
   printf '  %s警告 %d 项 —— 可继续运行，建议排期处理   [v%s]%s\n' \
-    "$Y" "$WARNINGS" "$VERSION" "$N"
+    "$Y" "$WARNINGS" "$VC_VER" "$N"
   exit 1
 else
-  printf '  %s全部正常   [v%s]%s\n' "$G" "$VERSION" "$N"
+  printf '  %s全部正常   [v%s]%s\n' "$G" "$VC_VER" "$N"
   exit 0
 fi
